@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import {
   getJobs, searchLiveJobs, syncJobs, getSyncStatus,
-  getInteractionsSummary, recordJobView, toggleSaveJob, confirmJobApplication
+  getInteractionsSummary, recordJobView, toggleSaveJob, confirmJobApplication,
+  fetchPublicJobsFallback
 } from '../features/jobs/jobService';
 import { getResumes } from '../features/resume/resumeService';
 import { getProfile } from '../features/profile/profileService';
@@ -199,45 +200,61 @@ export default function Jobs() {
   };
 
   const loadJobsData = async (query = '') => {
+    const targetQuery = query || searchKeywords || 'Software Engineer';
+    const applyJobs = (rawList, syncTimeLabel) => {
+      const cleaned = rawList.map(normalizeJobObject);
+      setJobs(cleaned);
+      try {
+        sessionStorage.setItem('career_jobs_cache', JSON.stringify(cleaned));
+      } catch {
+        // ignore
+      }
+      if (syncTimeLabel) {
+        setLastSyncTime(syncTimeLabel);
+      }
+    };
+
     try {
       // Only set loading if no jobs are currently shown
       if (!jobs || jobs.length === 0) {
         setLoading(true);
       }
-      // Retrieve initial jobs list from live market & shared catalog
-      const targetQuery = query || searchKeywords || 'Software Engineer';
-      const liveRes = await searchLiveJobs({
-        query: targetQuery,
-        location: locationInput || undefined,
-        num_pages: 1,
-      });
 
-      if (liveRes && liveRes.jobs && liveRes.jobs.length > 0) {
-        const cleaned = liveRes.jobs.map(normalizeJobObject);
-        setJobs(cleaned);
-        try {
-          sessionStorage.setItem('career_jobs_cache', JSON.stringify(cleaned));
-        } catch {
-          // ignore
+      // 1. Primary: CareerTwin backend live market & shared catalog
+      let loaded = false;
+      try {
+        const liveRes = await searchLiveJobs({
+          query: targetQuery,
+          location: locationInput || undefined,
+          num_pages: 1,
+        });
+        if (liveRes && liveRes.jobs && liveRes.jobs.length > 0) {
+          applyJobs(liveRes.jobs, liveRes.formatted_sync_time);
+          loaded = true;
         }
-        if (liveRes.formatted_sync_time) {
-          setLastSyncTime(liveRes.formatted_sync_time);
-        }
-      } else {
-        // Fallback to shared catalog
+      } catch (liveErr) {
+        console.warn('Backend live jobs search unavailable, trying fallback:', liveErr?.message || liveErr);
+      }
+
+      // 2. Fallback: Backend shared catalog
+      if (!loaded) {
         try {
-          const catData = await getJobs();
+          const catData = await getJobs(userId ? { user_id: userId } : undefined);
           if (catData && catData.jobs && catData.jobs.length > 0) {
-            const cleaned = catData.jobs.map(normalizeJobObject);
-            setJobs(cleaned);
-            try {
-              sessionStorage.setItem('career_jobs_cache', JSON.stringify(cleaned));
-            } catch {
-              // ignore
-            }
+            applyJobs(catData.jobs);
+            loaded = true;
           }
-        } catch {
-          // Keep empty if none
+        } catch (catErr) {
+          console.warn('Backend catalog unavailable, trying direct live feed:', catErr?.message || catErr);
+        }
+      }
+
+      // 3. Direct CORS-enabled public live jobs feed (works even if Render backend is waking up / 503)
+      if (!loaded) {
+        const publicRes = await fetchPublicJobsFallback(targetQuery);
+        if (publicRes && publicRes.jobs && publicRes.jobs.length > 0) {
+          applyJobs(publicRes.jobs, publicRes.formatted_sync_time);
+          loaded = true;
         }
       }
     } catch (err) {
@@ -252,17 +269,39 @@ export default function Jobs() {
     try {
       setSyncing(true);
       setSyncNotification('');
-      const report = await syncJobs({
-        query: searchKeywords || 'Software Engineer',
-        location: locationInput || undefined,
-        limit_per_provider: 15,
-      });
+      let report = null;
+      try {
+        report = await syncJobs({
+          query: searchKeywords || 'Software Engineer',
+          location: locationInput || undefined,
+          limit_per_provider: 15,
+        });
+      } catch (backendErr) {
+        console.warn('Backend sync unavailable, using direct live feed:', backendErr?.message || backendErr);
+      }
 
       if (report && report.jobs && report.jobs.length > 0) {
-        setJobs(report.jobs.map(normalizeJobObject));
+        const cleaned = report.jobs.map(normalizeJobObject);
+        setJobs(cleaned);
+        try {
+          sessionStorage.setItem('career_jobs_cache', JSON.stringify(cleaned));
+        } catch {
+          // ignore
+        }
       } else {
-        // Refresh visible listings
-        await loadJobsData();
+        const publicRes = await fetchPublicJobsFallback(searchKeywords || 'Software Engineer');
+        if (publicRes && publicRes.jobs && publicRes.jobs.length > 0) {
+          report = publicRes;
+          const cleaned = publicRes.jobs.map(normalizeJobObject);
+          setJobs(cleaned);
+          try {
+            sessionStorage.setItem('career_jobs_cache', JSON.stringify(cleaned));
+          } catch {
+            // ignore
+          }
+        } else {
+          await loadJobsData();
+        }
       }
 
       await loadInteractionsSummary();
@@ -270,7 +309,7 @@ export default function Jobs() {
       const syncTimeStr = report?.formatted_sync_time || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setLastSyncTime(syncTimeStr);
 
-      const totalCount = report?.total_synced || jobs.length;
+      const totalCount = report?.total_synced || report?.count || jobs.length;
       const providersStr = report?.provider_counts
         ? Object.entries(report.provider_counts).map(([p, c]) => `${p}: ${c}`).join(', ')
         : 'Himalayas & JSearch';

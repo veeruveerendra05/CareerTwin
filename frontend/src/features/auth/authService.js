@@ -53,10 +53,14 @@ function translateFirebaseError(error, fallback = 'Authentication failed.') {
       return 'Too many attempts. Please wait a moment or reset your password.'
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed before completing.'
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by your browser. Please allow popups and try again.'
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized for sign-in. Add it in Firebase Console > Authentication > Settings > Authorized domains.'
     case 'auth/network-request-failed':
       return 'Network connection issue. Please check your internet connection.'
     case 'auth/operation-not-allowed':
-      return 'Email/password sign-in is not enabled in Firebase Console. Using backend authentication.'
+      return 'This sign-in method is not enabled in Firebase Console.'
     default:
       return error?.message?.replace(/^Firebase:\s*/, '') || fallback
   }

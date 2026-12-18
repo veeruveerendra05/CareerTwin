@@ -287,33 +287,74 @@ async def analyze_job(
     response_model=JobListResponse,
 )
 async def list_jobs(
-    user_id: str = Query(..., description="ID of the user who owns the jobs"),
+    user_id: str | None = Query(default=None, description="ID of the user who owns the jobs"),
     limit: int = Query(50, ge=1, le=100),
 ):
     try:
-        service = JobService()
-        jobs = service.list_jobs(user_id=user_id, limit=limit)
-        job_responses = [
-            JobResponse(
-                job_id=job.job_id,
-                user_id=job.user_id,
-                title=job.title,
-                company=job.company,
-                location=job.location,
-                job_url=job.job_url,
-                description=normalize_job_description(job.description),
-                required_skills=job.required_skills,
-                preferred_skills=job.preferred_skills,
-                experience_requirements=job.experience_requirements,
-                qualifications=job.qualifications,
-                responsibilities=job.responsibilities,
-                keywords=job.keywords,
-                created_at=job.created_at.isoformat() if job.created_at else None,
-                updated_at=job.updated_at.isoformat() if job.updated_at else None,
-            )
-            for job in jobs
-        ]
-        return JobListResponse(jobs=job_responses, total=len(job_responses))
+        if user_id and user_id.strip():
+            service = JobService()
+            jobs = service.list_jobs(user_id=user_id.strip(), limit=limit)
+            job_responses = [
+                JobResponse(
+                    job_id=job.job_id,
+                    user_id=job.user_id,
+                    title=job.title,
+                    company=job.company,
+                    location=job.location,
+                    job_url=job.job_url,
+                    description=normalize_job_description(job.description),
+                    required_skills=job.required_skills,
+                    preferred_skills=job.preferred_skills,
+                    experience_requirements=job.experience_requirements,
+                    qualifications=job.qualifications,
+                    responsibilities=job.responsibilities,
+                    keywords=job.keywords,
+                    created_at=job.created_at.isoformat() if job.created_at else None,
+                    updated_at=job.updated_at.isoformat() if job.updated_at else None,
+                )
+                for job in jobs
+            ]
+            if job_responses:
+                return JobListResponse(jobs=job_responses, total=len(job_responses))
+
+        # Fallback to shared live catalog when user_id is omitted or has no saved jobs
+        from backend.services.job_catalog_service import JobCatalogService
+        catalog = JobCatalogService()
+        sync_result = catalog.sync_jobs(query="Software Engineer", limit_per_provider=15, force_refresh=False)
+        catalog_jobs = sync_result.get("jobs", [])[:limit]
+        return JobListResponse(
+            jobs=[
+                JobResponse(
+                    job_id=str(j.get("job_id") or ""),
+                    user_id=str(j.get("user_id") or "shared_catalog"),
+                    title=str(j.get("title") or "Software Engineer"),
+                    company=str(j.get("company") or "Company"),
+                    location=str(j.get("location") or "Remote"),
+                    job_url=str(j.get("job_url") or j.get("application_url") or ""),
+                    description=normalize_job_description(str(j.get("description") or "")),
+                    required_skills=j.get("required_skills") or [],
+                    preferred_skills=j.get("preferred_skills") or [],
+                    experience_requirements=j.get("experience_requirements") or [],
+                    qualifications=j.get("qualifications") or [],
+                    responsibilities=j.get("responsibilities") or [],
+                    keywords=j.get("keywords") or [],
+                    work_arrangement=j.get("work_arrangement"),
+                    employment_type=j.get("employment_type"),
+                    experience_level=j.get("experience_level"),
+                    industry=j.get("industry"),
+                    salary_range=j.get("salary_range"),
+                    source=j.get("source"),
+                    source_badge=j.get("source_badge"),
+                    employer_logo=j.get("employer_logo"),
+                    posting_date=j.get("posting_date") or j.get("posted_at"),
+                    last_synchronized_at=j.get("last_synchronized_at"),
+                    created_at=str(j.get("created_at")) if j.get("created_at") else None,
+                    updated_at=str(j.get("updated_at")) if j.get("updated_at") else None,
+                )
+                for j in catalog_jobs
+            ],
+            total=len(catalog_jobs),
+        )
 
     except Exception as exc:
         raise HTTPException(

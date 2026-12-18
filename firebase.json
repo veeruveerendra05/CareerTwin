@@ -1,4 +1,18 @@
 {
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "CareerTwin",
+        "supportEmail": "veeruveeredra05@gmail.com",
+        "authorizedRedirectUris": [
+          "https://carrr-c4bc0.firebaseapp.com/__/auth/handler",
+          "https://career-twin-ivory.vercel.app",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  },
   "firestore": {
     "rules": "firestore.rules"
   },
